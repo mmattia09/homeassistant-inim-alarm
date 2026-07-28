@@ -1,14 +1,14 @@
 # INIM Alarm Integration for Home Assistant
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
-[![GitHub Release](https://img.shields.io/github/release/mmattia09/homeassistant_inim_alarm.svg)](https://github.com/mmattia09/homeassistant_inim_alarm/releases)
+[![GitHub Release](https://img.shields.io/github/release/mmattia09/homeassistant-inim-alarm.svg)](https://github.com/mmattia09/homeassistant-inim-alarm/releases)
 [![License](https://img.shields.io/github/license/pla10/homeassistant_inim_alarm.svg)](LICENSE)
 
 [![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=inim_alarm)
 
 A Home Assistant custom integration for INIM alarm systems (SmartLiving, Prime, etc.) via INIM Cloud, with optional local real-time updates.
 
-> **This fork** ([mmattia09](https://github.com/mmattia09/homeassistant_inim_alarm)) adds support for INIM Cloud resellers by making the **brand configurable**, and exposes **command outputs** (e.g. a light on a step relay) as buttons. It is tested against **Sicurit Cloud Combimax Evolution** (INIM-based, `ModelFamily "CE"`). See [Fork changes](#-fork-changes).
+> **This fork** ([mmattia09](https://github.com/mmattia09/homeassistant-inim-alarm)) adds support for INIM Cloud resellers by making the **brand configurable**, and exposes **command outputs** (e.g. a light on a step relay) as buttons. It is tested against **Sicurit Cloud Combimax Evolution** (INIM-based, `ModelFamily "CE"`). See [Fork changes](#-fork-changes).
 
 ## ✨ Features
 
@@ -71,7 +71,7 @@ This integration works with INIM alarm panels connected to INIM Cloud:
 1. Open HACS in Home Assistant
 2. Click on "Integrations"
 3. Click the three dots menu (⋮) → "Custom repositories"
-4. Add repository URL: `https://github.com/mmattia09/homeassistant_inim_alarm`
+4. Add repository URL: `https://github.com/mmattia09/homeassistant-inim-alarm`
 5. Select category: "Integration" → Click "Add"
 6. Search for "INIM Alarm" and click "Download"
 7. Restart Home Assistant
