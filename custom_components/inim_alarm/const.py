@@ -51,6 +51,14 @@ DEFAULT_CLIENT_NAME = "HomeAssistant"
 # INIM zone types. Type 4 = command/output terminal (e.g. a light on a relay),
 # controllable by the user via a momentary pulse.
 ZONE_TYPE_OUTPUT = 4
+
+# RequestPoll (which forces the cloud to actively query the panel) is
+# rate-limited by INIM Cloud: polling it every scan interval (e.g. 30s) trips a
+# 429 "Too Many Requests" after a few hours and never recovers while the
+# hammering continues. Real-time updates come from the WebSocket instead, so
+# RequestPoll is only needed as an occasional reconciliation. Keep it well under
+# the limit.
+REQUEST_POLL_INTERVAL_SECONDS = 600
 # INIM Cloud brand id. "0" = INIM Home; resellers use their own id
 # (e.g. "1" for Sicurit Cloud Combimax Evolution).
 DEFAULT_BRAND = "1"

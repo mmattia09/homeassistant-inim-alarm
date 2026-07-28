@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -19,6 +20,7 @@ from .const import (
     CHANGED_BY_UNKNOWN,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    REQUEST_POLL_INTERVAL_SECONDS,
     EVENT_ALARM_TRIGGERED,
     EVENT_STATE_CHANGED,
 )
@@ -47,6 +49,9 @@ class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.api = api
         self._ws_client = InimWebSocketClient(api, self._on_websocket_update)
         self._devices: list[dict[str, Any]] = []
+        # Monotonic timestamp of the last RequestPoll; 0 forces a poll on the
+        # first refresh. Throttled to avoid the INIM Cloud rate limit.
+        self._last_request_poll: float = 0.0
         # Track previous alarm state for event triggering
         self._previous_alarm_states: dict[tuple[int, int], bool] = {}
         # Track previous armed states for change detection
@@ -60,30 +65,40 @@ class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch data from INIM API."""
         try:
-            # First, request poll to wake up the central unit
-            # This tells INIM to fetch fresh data from the panel
+            # RequestPoll forces the cloud to actively query the panel, but it
+            # is rate-limited by INIM Cloud (polling it every cycle trips a 429
+            # after a few hours). Real-time updates come from the WebSocket, so
+            # only RequestPoll occasionally as a reconciliation safety net.
             poll_requested = False
-            for device in self._devices:
-                device_id = device.get("DeviceId")
-                if device_id:
-                    try:
-                        await self.api.request_poll(device_id)
-                        _LOGGER.debug("Requested poll for device %s", device_id)
-                        poll_requested = True
-                    except InimAuthError as err:
-                        _LOGGER.debug(
-                            "RequestPoll auth error for device %s: %s, token was refreshed",
-                            device_id, err,
-                        )
-                        # Token was refreshed inside request_poll, retry once
+            now_mono = time.monotonic()
+            should_request_poll = (
+                now_mono - self._last_request_poll >= REQUEST_POLL_INTERVAL_SECONDS
+            )
+            if should_request_poll and self._devices:
+                # Record the attempt up-front so a failure doesn't cause an
+                # immediate retry storm on the next (short) update cycle.
+                self._last_request_poll = now_mono
+                for device in self._devices:
+                    device_id = device.get("DeviceId")
+                    if device_id:
                         try:
                             await self.api.request_poll(device_id)
-                            _LOGGER.debug("Requested poll for device %s after re-auth", device_id)
+                            _LOGGER.debug("Requested poll for device %s", device_id)
                             poll_requested = True
-                        except Exception as retry_err:
-                            _LOGGER.warning("RequestPoll retry failed for device %s: %s", device_id, retry_err)
-                    except Exception as err:
-                        _LOGGER.debug("RequestPoll failed for device %s: %s", device_id, err)
+                        except InimAuthError as err:
+                            _LOGGER.debug(
+                                "RequestPoll auth error for device %s: %s, token was refreshed",
+                                device_id, err,
+                            )
+                            # Token was refreshed inside request_poll, retry once
+                            try:
+                                await self.api.request_poll(device_id)
+                                _LOGGER.debug("Requested poll for device %s after re-auth", device_id)
+                                poll_requested = True
+                            except Exception as retry_err:
+                                _LOGGER.warning("RequestPoll retry failed for device %s: %s", device_id, retry_err)
+                        except Exception as err:
+                            _LOGGER.debug("RequestPoll failed for device %s: %s", device_id, err)
             
             # Wait for the panel to report fresh data to the cloud after the
             # RequestPoll. The panel can take a few seconds to respond, so allow

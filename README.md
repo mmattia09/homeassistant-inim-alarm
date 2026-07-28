@@ -350,6 +350,8 @@ This fork adds, on top of upstream [pla10](https://github.com/pla10/homeassistan
 
 - **Configurable brand** (`v2.4.1`) — the login (`RegisterClient`) and WebSocket handshake previously hardcoded brand `0` (Inim Home), which rejects reseller accounts. A **Brand** field (default `1`) makes the integration work with **Sicurit Cloud Combimax Evolution** and other INIM Cloud resellers.
 - **Command-output buttons** (`v2.4.2`) — command outputs (INIM zone `Type == 4`, e.g. a light on a step relay) are exposed as **buttons** that send a single toggle pulse (`InsertZone`, `Mode 0` / `Value 1`) with your user code.
+- **Real-time state refresh** (`v2.4.3`) — `RequestPoll` now uses `Type 1` (the poll the mobile app performs), so manual/keypad changes actually reach HA instead of staying stale until the app is refreshed.
+- **Rate-limit fix** (`v2.5.0`) — `RequestPoll` was sent every scan interval (~120/h), which trips an INIM Cloud `429 Too Many Requests` after a few hours and then never recovers (updates silently stop). It is now throttled to a reconciliation every ~10 min (`REQUEST_POLL_INTERVAL_SECONDS`); real-time updates come from the WebSocket, and `GetDevicesExtended` reads (not rate-limited) keep running at the scan interval.
 
 Verified end-to-end against `api.inimcloud.com` with a Sicurit Combimax 1050 (`ModelFamily "CE"`).
 
