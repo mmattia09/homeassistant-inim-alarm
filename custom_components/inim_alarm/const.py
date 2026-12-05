@@ -9,6 +9,10 @@ CONF_USERNAME = "username"
 CONF_PASSWORD = "password"
 CONF_BRAND = "brand"
 CONF_SCAN_INTERVAL = "scan_interval"
+# How often RequestPoll asks the panel to push fresh data to INIM Cloud.
+# Throttled separately from scan_interval because INIM Cloud rate-limits
+# RequestPoll (~250 calls/day; per device or per account is unconfirmed), while GetDevicesExtended is not.
+CONF_REQUEST_POLL_INTERVAL = "request_poll_interval"
 # Optional scenario mapping for the main panel. When set, the corresponding
 # arm/disarm action activates that panel scenario instead of arming every area
 # the same way via InsertAreas. This lets Armed Home map to a partial/night
@@ -17,6 +21,8 @@ CONF_ARM_AWAY_SCENARIO = "arm_away_scenario"
 CONF_ARM_HOME_SCENARIO = "arm_home_scenario"
 CONF_DISARM_SCENARIO = "disarm_scenario"
 CONF_USER_CODE = "user_code"
+# When a user code is configured, disarming from HA requires entering it
+CONF_REQUIRE_CODE_TO_DISARM = "require_code_to_disarm"
 CONF_AWAY_ONLY_AREAS = "away_only_areas"
 CONF_AREA = "area"
 CONF_AREA_SCENARIOS = "area_scenarios"
@@ -47,18 +53,11 @@ METHOD_INSERT_ZONE = "InsertZone"
 
 # Default values
 DEFAULT_SCAN_INTERVAL = timedelta(seconds=30)
+DEFAULT_REQUEST_POLL_INTERVAL_SECONDS = 450
+REQUEST_POLL_RATE_LIMIT_INITIAL_BACKOFF = timedelta(minutes=30)
+REQUEST_POLL_RATE_LIMIT_MAX_BACKOFF = timedelta(hours=4)
+REQUEST_POLL_ISSUE_PREFIX = "request_poll_rate_limited_"
 DEFAULT_CLIENT_NAME = "HomeAssistant"
-# INIM zone types. Type 4 = command/output terminal (e.g. a light on a relay),
-# controllable by the user via a momentary pulse.
-ZONE_TYPE_OUTPUT = 4
-
-# RequestPoll (which forces the cloud to actively query the panel) is
-# rate-limited by INIM Cloud: polling it every scan interval (e.g. 30s) trips a
-# 429 "Too Many Requests" after a few hours and never recovers while the
-# hammering continues. Real-time updates come from the WebSocket instead, so
-# RequestPoll is only needed as an occasional reconciliation. Keep it well under
-# the limit.
-REQUEST_POLL_INTERVAL_SECONDS = 600
 # INIM Cloud brand id. "0" = INIM Home; resellers use their own id
 # (e.g. "1" for Sicurit Cloud Combimax Evolution).
 DEFAULT_BRAND = "1"
@@ -97,6 +96,13 @@ ATTR_BYPASSED = "bypassed"
 # Bypass modes
 BYPASS_MODE_NORMAL = 0    # Reinserisci zona (toglie bypass)
 BYPASS_MODE_BYPASS = 3    # Bypassa zona
+
+# Outputs: zones of these Type values are commands, not sensors
+ZONE_TYPES_OUTPUT = (3, 4)
+# Output commands go through InsertZone: Mode selects on/off, Value is always 1
+OUTPUT_MODE_ON = 0
+OUTPUT_MODE_OFF = 3
+OUTPUT_COMMAND_VALUE = 1
 
 # Service names
 SERVICE_BYPASS_ZONE = "bypass_zone"

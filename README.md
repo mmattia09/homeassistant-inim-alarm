@@ -104,13 +104,17 @@ Go to **Settings** → **Devices & Services** → **INIM Alarm** → **Configure
 
 | Option | Description | Default |
 |--------|-------------|---------|
-| **Polling Interval** | How often to poll for full state update (10-300s) | 30s (300s if SIA-IP enabled) |
+| **Polling Interval** | How often to read the full state from INIM Cloud (10-3600s) | 30s (300s if SIA-IP enabled) |
+| **Panel refresh interval** | How often the panel is asked to push fresh zone data to INIM Cloud (`RequestPoll`, 60-3600s) | 450s |
 | **Enable SIA-IP** | Enable local SIA-IP TCP listener | Off |
 | **SIA-IP Port** | TCP port for SIA-IP listener | 6001 |
 | **SIA Account ID** | Filter by SIA account (leave empty for all) | Empty |
 | **Armed Away / Armed Home / Disarm scenario** | Optional scenarios for the main alarm control | Empty |
 | **Away-only areas** | Areas that should offer Armed Away but not Armed Home | Empty |
+| **Require code to disarm** | Disarming from Home Assistant requires the configured user code | On |
 | **Per-area scenario mappings** | Optional scenario mappings for individual area controls | Empty |
+
+> **INIM Cloud rate limit:** INIM Cloud allows roughly 250 panel refresh requests per day. The default panel refresh interval (450s = 192/day) leaves headroom under it; lower values may hit the limit. When INIM Cloud rate-limits the panel, the integration pauses refresh requests, logs a warning and raises a repair issue. The pause starts at 30 minutes and doubles after each further rejection, up to 4 hours; the repair issue stays until a refresh request succeeds again, also when the integration is reloaded.
 
 #### Scenario mappings
 
@@ -120,6 +124,8 @@ The main alarm control and the individual area controls have separate scenario m
 
 - **Main alarm scenarios** apply to `alarm_control_panel.<name>` and are useful when one panel scenario should arm or disarm all configured areas.
 - **Per-area scenario mappings** apply to `alarm_control_panel.<area_name>` and are useful when a specific area needs its own explicit Away, Home, or Disarm scenario.
+
+The mappings are also used to show the right armed state. When the panel's active scenario is your Armed Away or Armed Home scenario, the alarm shows that state, even if it was armed from a keypad, the INIM app or an automatic insertion. Area controls check their own mapping first, then the main one. Without mappings, the integration can only remember the mode last armed from Home Assistant and defaults to Armed Home.
 
 ### SIA-IP Setup (Optional)
 
@@ -135,6 +141,21 @@ SIA-IP provides the fastest updates by receiving events directly from the panel 
    - Enable **SIA-IP listener**
    - Set the same **port** configured on the panel
    - Optionally set the **SIA Account ID** to filter messages
+
+#### Real-time zone updates
+
+To see doors and sensors open and close in real time (not only alarms), add SIA-IP to the
+**"Real-time zone"** event of each zone you need (activation and restore). The integration
+understands these SIA codes:
+
+| Codes | Meaning | Notes |
+| --- | --- | --- |
+| `UA` / `UR` | Zone open / closed | Recommended: pick the "Untyped zone alarm" pair in the event's SIA codes. Each message says whether the zone opened or closed. |
+| `UX` | Zone changed | Sent by the dialer's automatic codes for both activation and restore, so the integration flips the zone each time. A lost message leaves the zone inverted until the next poll (up to 5 minutes). |
+| `BA` / `BR`, `TA` / `TR` | Burglary / tamper alarm and restore | Also set the zone's alarm memory. |
+
+Motion sensors send an event every time they detect movement, which can fill the panel's
+dialer queue: enable the real-time event only on the zones you need.
 
 > **Note:** SIA-IP requires your HA instance to be reachable from the panel on the configured port. Make sure your firewall allows incoming TCP connections on that port.
 
@@ -161,6 +182,13 @@ SIA-IP provides the fastest updates by receiving events directly from the panel 
 | Entity | Description |
 |--------|-------------|
 | `switch.<name>_bypass_<zone>` | Bypass/reinstate a zone |
+
+### Switches (Outputs)
+| Entity | Description |
+|--------|-------------|
+| `switch.<name>_<output>` | Turn a bistable output (zone `Type` 3 or 4, `Monost` = 0) on/off |
+
+Turning on sends `InsertZone` with `Mode: 0`, turning off with `Mode: 3` (both `Value: 1`), using your **User Code**. Monostable outputs are buttons instead (see below).
 
 ### Sensors (Area Status)
 | Entity | Description |
@@ -189,27 +217,33 @@ SIA-IP provides the fastest updates by receiving events directly from the panel 
 > 3. Show disabled entities
 > 4. Enable the scenario buttons you need
 
-### Buttons (Command Outputs)
+### Buttons (Pulse Outputs)
 | Entity | Description |
 |--------|-------------|
-| `button.<name>_<output>` | Toggle a command output (Type 4 zone), e.g. a light |
+| `button.<name>_<output>` | Send one pulse to a monostable output, e.g. a light on a step relay |
 
-Command-output zones (INIM zone `Type == 4`) are exposed as **buttons**: each press sends a single pulse (`InsertZone`, `Mode: 0`, `Value: 1`) using your configured **User Code**. This suits outputs wired to a **step/impulse relay** (as commonly used for lights): the pulse toggles the relay, exactly like a physical wall button. Because the panel reports no reliable on/off state for these outputs, they are modelled as stateless buttons rather than switches/lights. These buttons are **enabled by default**.
+Outputs with a **monostable time** (INIM `Monost` ≠ 0) switch on and return to off by themselves, so their on/off value says nothing about the device behind them (typically a **step/impulse relay** for a light). They are exposed as **buttons** instead of switches: each press activates the output once (`InsertZone`, `Mode: 0`, `Value: 1`) with your **User Code**, exactly like a physical wall button. **Bistable** outputs (`Monost` = 0) remain on/off switches (see *Switches (Outputs)*).
 
-## 🔢 Lovelace Keypad
+## 🔢 Alarm Code
 
-To show a keypad on the alarm panel card (for UI security), use:
+When a user code is configured, the alarm panels show a numeric keypad and the integration checks the code entered in Home Assistant against it:
+
+- **Disarm** requires the user code. A missing or wrong code is rejected.
+- **Arm Home / Arm Away** work without a code, but a wrong code is rejected.
+
+Automations that disarm must pass the code:
 
 ```yaml
-type: alarm-panel
-entity: alarm_control_panel.your_alarm
-states:
-  - arm_away
-require_code: true  # Shows numeric keypad
+action: alarm_control_panel.alarm_disarm
+target:
+  entity_id: alarm_control_panel.your_alarm
+data:
+  code: "1234"
 ```
 
-> **Note:** The keypad code is managed by Lovelace, not the integration.
-> You can set any code you want for the UI - it doesn't need to match your alarm code.
+or turn off **Require code to disarm** in the integration options. Without a user code, no keypad is shown and no code is checked.
+
+> **Note:** Scenario buttons and the `inim_alarm.activate_scenario` service do not ask for a code. Restrict access to them if a scenario disarms the alarm.
 
 ## 📖 Services
 
@@ -322,7 +356,8 @@ automation:
 - Check internet connection
 
 ### Entities not updating
-- Check polling interval in options
+- Check polling interval and panel refresh interval in options
+- If a "rate-limiting" repair issue appears, increase the **Panel refresh interval**
 - WebSocket updates should appear in debug logs
 - If using SIA-IP, verify the panel can reach HA on the configured port
 - Enable debug logging (see below)

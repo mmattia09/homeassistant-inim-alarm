@@ -3,29 +3,37 @@
 from __future__ import annotations
 
 import logging
-import time
 from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import InimApi, InimApiError, InimAuthError
+from .api import InimApi, InimApiError, InimAuthError, InimRateLimitError
 from .websocket import InimWebSocketClient
 from .const import (
     CHANGED_BY_EXTERNAL,
     CHANGED_BY_HOME_ASSISTANT,
     CHANGED_BY_UNKNOWN,
+    DEFAULT_REQUEST_POLL_INTERVAL_SECONDS,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
-    REQUEST_POLL_INTERVAL_SECONDS,
     EVENT_ALARM_TRIGGERED,
     EVENT_STATE_CHANGED,
+    REQUEST_POLL_ISSUE_PREFIX,
+    REQUEST_POLL_RATE_LIMIT_INITIAL_BACKOFF,
+    REQUEST_POLL_RATE_LIMIT_MAX_BACKOFF,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _request_poll_issue_id(device_id: int) -> str:
+    """Return the repair issue id for a rate-limited device."""
+    return f"{REQUEST_POLL_ISSUE_PREFIX}{device_id}"
 
 
 class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -38,6 +46,9 @@ class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         hass: HomeAssistant,
         api: InimApi,
         update_interval: timedelta = DEFAULT_SCAN_INTERVAL,
+        request_poll_interval: timedelta = timedelta(
+            seconds=DEFAULT_REQUEST_POLL_INTERVAL_SECONDS
+        ),
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(
@@ -49,18 +60,17 @@ class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.api = api
         self._ws_client = InimWebSocketClient(api, self._on_websocket_update)
         self._devices: list[dict[str, Any]] = []
-        # Monotonic timestamp of the last RequestPoll; 0 forces a poll on the
-        # first refresh. Throttled to avoid the INIM Cloud rate limit.
-        self._last_request_poll: float = 0.0
-        # Track previous alarm state for event triggering
         self._previous_alarm_states: dict[tuple[int, int], bool] = {}
-        # Track previous armed states for change detection
         self._previous_armed_states: dict[tuple[int, int], int] = {}
-        # Track pending commands from Home Assistant
         self._pending_ha_commands: dict[tuple[int, int | None], datetime] = {}
-        # Track last change info per entity
         self._last_changed_by: dict[str, str] = {}
         self._last_changed_at: dict[str, datetime] = {}
+        self._request_poll_interval = request_poll_interval
+        self._last_request_poll: dict[int, datetime] = {}
+        self._request_poll_backoff_until: dict[int, datetime] = {}
+        self._request_poll_failures: dict[int, int] = {}
+        self._request_poll_rate_limits: dict[int, int] = {}
+        self._request_poll_rate_limited: dict[int, bool] = {}
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch data from INIM API."""
@@ -70,35 +80,10 @@ class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # after a few hours). Real-time updates come from the WebSocket, so
             # only RequestPoll occasionally as a reconciliation safety net.
             poll_requested = False
-            now_mono = time.monotonic()
-            should_request_poll = (
-                now_mono - self._last_request_poll >= REQUEST_POLL_INTERVAL_SECONDS
-            )
-            if should_request_poll and self._devices:
-                # Record the attempt up-front so a failure doesn't cause an
-                # immediate retry storm on the next (short) update cycle.
-                self._last_request_poll = now_mono
-                for device in self._devices:
-                    device_id = device.get("DeviceId")
-                    if device_id:
-                        try:
-                            await self.api.request_poll(device_id)
-                            _LOGGER.debug("Requested poll for device %s", device_id)
-                            poll_requested = True
-                        except InimAuthError as err:
-                            _LOGGER.debug(
-                                "RequestPoll auth error for device %s: %s, token was refreshed",
-                                device_id, err,
-                            )
-                            # Token was refreshed inside request_poll, retry once
-                            try:
-                                await self.api.request_poll(device_id)
-                                _LOGGER.debug("Requested poll for device %s after re-auth", device_id)
-                                poll_requested = True
-                            except Exception as retry_err:
-                                _LOGGER.warning("RequestPoll retry failed for device %s: %s", device_id, retry_err)
-                        except Exception as err:
-                            _LOGGER.debug("RequestPoll failed for device %s: %s", device_id, err)
+            for device in self._devices:
+                device_id = device.get("DeviceId")
+                if device_id and await self._async_request_poll(device_id):
+                    poll_requested = True
             
             # Wait for the panel to report fresh data to the cloud after the
             # RequestPoll. The panel can take a few seconds to respond, so allow
@@ -157,6 +142,133 @@ class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception as err:
             _LOGGER.exception("Unexpected error updating INIM data")
             raise UpdateFailed(f"Unexpected error: {err}") from err
+
+    async def _async_request_poll(self, device_id: int) -> bool:
+        """Send RequestPoll for a device, honouring throttle and rate-limit backoff.
+
+        Returns True if a poll was sent, False if it was skipped or failed.
+        """
+        now = dt_util.utcnow()
+
+        backoff_until = self._request_poll_backoff_until.get(device_id)
+        if backoff_until is not None:
+            if now < backoff_until:
+                _LOGGER.debug(
+                    "Skipping RequestPoll for device %s: rate-limit backoff until %s",
+                    device_id, backoff_until,
+                )
+                return False
+            del self._request_poll_backoff_until[device_id]
+
+        last_poll = self._last_request_poll.get(device_id)
+        if last_poll is not None and now - last_poll < self._request_poll_interval:
+            _LOGGER.debug(
+                "Skipping RequestPoll for device %s: last sent %ds ago (interval %ds)",
+                device_id,
+                (now - last_poll).total_seconds(),
+                self._request_poll_interval.total_seconds(),
+            )
+            return False
+
+        self._last_request_poll[device_id] = now
+
+        try:
+            try:
+                await self.api.request_poll(device_id)
+            except InimAuthError as err:
+                _LOGGER.debug(
+                    "RequestPoll auth error for device %s: %s, token was refreshed",
+                    device_id, err,
+                )
+                await self.api.request_poll(device_id)
+        except InimRateLimitError as err:
+            self._request_poll_failures[device_id] = (
+                self._request_poll_failures.get(device_id, 0) + 1
+            )
+            self._enter_request_poll_backoff(device_id, now, err)
+            return False
+        except Exception as err:
+            failures = self._request_poll_failures.get(device_id, 0) + 1
+            self._request_poll_failures[device_id] = failures
+            if failures == 1:
+                _LOGGER.warning(
+                    "RequestPoll failed for device %s: %s (zone states may be stale)",
+                    device_id, err,
+                )
+            else:
+                _LOGGER.debug(
+                    "RequestPoll failed for device %s (%d consecutive failures): %s",
+                    device_id, failures, err,
+                )
+            return False
+
+        _LOGGER.debug("Requested poll for device %s", device_id)
+        failures = self._request_poll_failures.pop(device_id, 0)
+        self._request_poll_rate_limits.pop(device_id, None)
+        self._request_poll_rate_limited.pop(device_id, None)
+        ir.async_delete_issue(self.hass, DOMAIN, _request_poll_issue_id(device_id))
+        if failures:
+            _LOGGER.info(
+                "RequestPoll for device %s succeeded again after %d failed attempt(s)",
+                device_id, failures,
+            )
+        return True
+
+    def _enter_request_poll_backoff(
+        self, device_id: int, now: datetime, err: InimApiError
+    ) -> None:
+        """Pause RequestPoll for a device, longer after each consecutive 429."""
+        rate_limits = self._request_poll_rate_limits.get(device_id, 0) + 1
+        self._request_poll_rate_limits[device_id] = rate_limits
+        backoff = min(
+            REQUEST_POLL_RATE_LIMIT_INITIAL_BACKOFF * 2 ** (rate_limits - 1),
+            REQUEST_POLL_RATE_LIMIT_MAX_BACKOFF,
+        )
+        resume_at = now + backoff
+        self._request_poll_backoff_until[device_id] = resume_at
+
+        issue_id = _request_poll_issue_id(device_id)
+        if not self._request_poll_rate_limited.get(device_id):
+            issue = ir.async_get(self.hass).async_get_issue(DOMAIN, issue_id)
+            if issue is not None and issue.active:
+                self._request_poll_rate_limited[device_id] = True
+
+        if self._request_poll_rate_limited.get(device_id):
+            _LOGGER.debug(
+                "RequestPoll still rate-limited for device %s: %s, retrying at %s",
+                device_id, err, dt_util.as_local(resume_at).strftime("%H:%M"),
+            )
+            return
+
+        self._request_poll_rate_limited[device_id] = True
+        _LOGGER.warning(
+            "INIM Cloud is rate-limiting RequestPoll for device %s (%s): pausing it "
+            "until %s, zone states may be stale meanwhile",
+            device_id, err, dt_util.as_local(resume_at).strftime("%H:%M"),
+        )
+
+        device_name = next(
+            (
+                device.get("Name")
+                for device in self._devices
+                if device.get("DeviceId") == device_id and device.get("Name")
+            ),
+            str(device_id),
+        )
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="request_poll_rate_limited",
+            translation_placeholders={
+                "device_name": device_name,
+                "request_poll_interval": str(
+                    int(self._request_poll_interval.total_seconds())
+                ),
+            },
+        )
 
     def get_device(self, device_id: int) -> dict[str, Any] | None:
         """Get a specific device by ID."""
@@ -405,7 +517,12 @@ class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if has_changes:
             _LOGGER.debug("Applying partial updates from WebSocket")
             self._check_alarm_triggered(self.data)
-            self.async_set_updated_data(self.data)
+            self._async_push_realtime_data()
+
+    @callback
+    def _async_push_realtime_data(self) -> None:
+        """Notify entities of data patched in place, keeping the poll schedule."""
+        self.async_update_listeners()
 
     @callback
     def async_on_sia_update(self, zone_id: int, status_update: dict[str, Any]) -> None:
@@ -417,12 +534,8 @@ class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for device in self.data.get("devices", []):
             for idx, zone in enumerate(device.get("zones", [])):
                 z_id = zone.get("ZoneId")
-                
-                # Ignora le zone senza ID
                 if z_id is None:
                     continue
-                
-                # Handle INIM Cloud 1000 offset for wireless and double zones
                 if z_id == zone_id or z_id % 1000 == zone_id:
                     device["zones"][idx].update(status_update)
                     has_changes = True
@@ -435,7 +548,18 @@ class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if has_changes:
             self._check_alarm_triggered(self.data)
-            self.async_set_updated_data(self.data)
+            self._async_push_realtime_data()
+
+    @callback
+    def async_on_sia_zone_toggle(self, zone_id: int) -> None:
+        """Flip a zone between open and closed on a direction-less SIA event."""
+        for device in (self.data or {}).get("devices", []):
+            for zone in device.get("zones", []):
+                z_id = zone.get("ZoneId")
+                if z_id is not None and (z_id == zone_id or z_id % 1000 == zone_id):
+                    new_status = 1 if zone.get("Status") == 2 else 2
+                    self.async_on_sia_update(zone_id, {"Status": new_status})
+                    return
 
     @callback
     def async_on_sia_area_update(
@@ -460,7 +584,7 @@ class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if has_changes:
             self._check_alarm_triggered(self.data)
-            self.async_set_updated_data(self.data)
+            self._async_push_realtime_data()
 
     @property
     def devices(self) -> list[dict[str, Any]]:

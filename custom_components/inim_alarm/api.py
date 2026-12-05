@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import uuid
 from typing import Any
 from urllib.parse import quote
@@ -23,9 +24,21 @@ from .const import (
     METHOD_INSERT_ZONE,
     METHOD_REGISTER_CLIENT,
     METHOD_REQUEST_POLL,
+    OUTPUT_COMMAND_VALUE,
+    OUTPUT_MODE_OFF,
+    OUTPUT_MODE_ON,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# The whole request (Token, credentials, user code) travels in the ?req= query
+# string, so it must never end up in exception messages or logs.
+_REQ_QUERY_RE = re.compile(r"req=[^\s'\"]*")
+
+
+def _redact(text: str) -> str:
+    """Redact the ?req= query content from a string (e.g. an aiohttp error)."""
+    return _REQ_QUERY_RE.sub("req=<redacted>", text)
 
 
 class InimApiError(Exception):
@@ -39,6 +52,10 @@ class InimApiError(Exception):
 
 class InimAuthError(InimApiError):
     """Exception for authentication errors."""
+
+
+class InimRateLimitError(InimApiError):
+    """Exception raised when INIM Cloud rate-limits or rejects for quota."""
 
 
 class InimApi:
@@ -87,6 +104,10 @@ class InimApi:
         
         try:
             async with session.get(url, headers=API_HEADERS) as response:
+                if response.status == 429:
+                    raise InimRateLimitError(
+                        "Rate limited by INIM Cloud (HTTP 429)", 429
+                    )
                 response.raise_for_status()
                 data = await response.json()
                 
@@ -101,13 +122,30 @@ class InimApi:
                         _LOGGER.debug("Token expired/invalid (code %s), invalidating token", error_code)
                         self._token = None
                         raise InimAuthError(error_msg, error_code)
+
+                    # Quota exhaustion can come back as a JSON error, not HTTP 429
+                    lowered = str(error_msg).lower()
+                    if "quota" in lowered or "too many" in lowered:
+                        raise InimRateLimitError(error_msg, error_code)
                     
                     raise InimApiError(error_msg, error_code)
                 
                 return data
                 
+        # "from None" keeps the original exception (whose str/repr includes
+        # the full request URL) out of the logged traceback.
+        except aiohttp.ClientResponseError as err:
+            if err.status == 429:
+                raise InimRateLimitError(
+                    "Rate limited by INIM Cloud (HTTP 429)", 429
+                ) from None
+            raise InimApiError(
+                f"HTTP {err.status}: {_redact(str(err.message))}", err.status
+            ) from None
         except aiohttp.ClientError as err:
-            raise InimApiError(f"Connection error: {err}") from err
+            raise InimApiError(
+                f"Connection error: {type(err).__name__}: {_redact(str(err))}"
+            ) from None
 
     async def authenticate(self) -> bool:
         """Authenticate with INIM Cloud and get token."""
@@ -301,16 +339,23 @@ class InimApi:
             await self._request(request_data)
             return True
 
-    async def activate_output(
-        self, device_id: int, zone_id: int, user_code: str
+    async def set_output(
+        self, device_id: int, zone_id: int, user_code: str, on: bool = True
     ) -> bool:
-        """Pulse a command output (Type 4 zone), e.g. a light on a step relay.
+        """Switch an output on or off.
 
-        The panel output is momentary: one call = one pulse that toggles the
-        external relay. The panel does not expose a reliable on/off state, so
-        this is modelled as a stateless action (a button press).
+        Args:
+            device_id: The device ID
+            zone_id: The ZoneId of the output (zone with Type 3 or 4)
+            user_code: The user code for the alarm
+            on: True to activate the output, False to deactivate it
+
+        Returns:
+            True if successful
         """
         await self._ensure_authenticated()
+
+        mode = OUTPUT_MODE_ON if on else OUTPUT_MODE_OFF
 
         request_data = {
             "Node": "inimhome",
@@ -321,16 +366,17 @@ class InimApi:
             "ClientId": self._client_id,
             "Params": {
                 "ZoneId": zone_id,
-                "Mode": 0,
+                "Mode": mode,
                 "DeviceId": str(device_id),
                 "Code": user_code,
-                "Value": 1,
+                "Value": OUTPUT_COMMAND_VALUE,
             },
         }
 
         try:
             await self._request(request_data)
-            _LOGGER.info("Pulsed output zone %s on device %s", zone_id, device_id)
+            action = "activated" if on else "deactivated"
+            _LOGGER.info("Output %s %s on device %s", zone_id, action, device_id)
             return True
         except InimAuthError:
             # Token expired, re-authenticate and retry

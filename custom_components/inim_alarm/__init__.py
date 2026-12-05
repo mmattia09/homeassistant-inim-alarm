@@ -13,6 +13,7 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import InimApi, InimApiError, InimAuthError
@@ -27,14 +28,18 @@ from .const import (
     CONF_BRAND,
     CONF_DISARM_SCENARIO,
     CONF_ENABLE_SIA,
+    CONF_REQUEST_POLL_INTERVAL,
+    CONF_REQUIRE_CODE_TO_DISARM,
     CONF_SCAN_INTERVAL,
     CONF_SIA_ACCOUNT,
     CONF_SIA_PORT,
     CONF_USER_CODE,
     DEFAULT_BRAND,
+    DEFAULT_REQUEST_POLL_INTERVAL_SECONDS,
     DEFAULT_SIA_PORT,
     DOMAIN,
     PLATFORMS,
+    REQUEST_POLL_ISSUE_PREFIX,
     SERVICE_ACTIVATE_SCENARIO,
     SERVICE_BYPASS_ZONE,
 )
@@ -80,7 +85,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
     update_interval = timedelta(seconds=scan_interval_seconds)
 
-    coordinator = InimDataUpdateCoordinator(hass, api, update_interval)
+    # RequestPoll is throttled separately: INIM Cloud rate-limits it
+    request_poll_interval_seconds = entry.options.get(
+        CONF_REQUEST_POLL_INTERVAL, DEFAULT_REQUEST_POLL_INTERVAL_SECONDS
+    )
+
+    coordinator = InimDataUpdateCoordinator(
+        hass,
+        api,
+        update_interval,
+        request_poll_interval=timedelta(seconds=request_poll_interval_seconds),
+    )
     
     # Fetch initial data
     await coordinator.async_config_entry_first_refresh()
@@ -91,8 +106,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "coordinator": coordinator,
         "options": {
             CONF_SCAN_INTERVAL: scan_interval_seconds,
+            CONF_REQUEST_POLL_INTERVAL: request_poll_interval_seconds,
             # User code from entry.data (setup) with fallback to options (legacy)
             CONF_USER_CODE: entry.data.get(CONF_USER_CODE, entry.options.get(CONF_USER_CODE, "")),
+            # Check codes entered in HA against the user code when disarming
+            CONF_REQUIRE_CODE_TO_DISARM: entry.options.get(CONF_REQUIRE_CODE_TO_DISARM, True),
             # Optional scenario mapping for the main panel (empty = use InsertAreas)
             CONF_ARM_AWAY_SCENARIO: entry.options.get(CONF_ARM_AWAY_SCENARIO),
             CONF_ARM_HOME_SCENARIO: entry.options.get(CONF_ARM_HOME_SCENARIO),
@@ -156,6 +174,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await api.close()
 
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove the rate-limit repair issues when the entry is deleted."""
+    issue_registry = ir.async_get(hass)
+    for domain, issue_id in list(issue_registry.issues):
+        if domain == DOMAIN and issue_id.startswith(REQUEST_POLL_ISSUE_PREFIX):
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
 async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

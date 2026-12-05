@@ -13,8 +13,9 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import InimApi, InimApiError
-from .const import CONF_USER_CODE, DOMAIN, MANUFACTURER, ZONE_TYPE_OUTPUT
+from .const import CONF_USER_CODE, DOMAIN, MANUFACTURER
 from .coordinator import InimDataUpdateCoordinator
+from .helpers import is_pulse_output
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,11 +53,11 @@ async def async_setup_entry(
                         )
                     )
 
-        # Command outputs (Type 4 zones, e.g. a light on a step relay).
-        # These are momentary pulses (toggle), so they are exposed as buttons.
+        # Monostable (pulse) outputs, e.g. a light on a step relay: one press
+        # sends one pulse. Bistable outputs are on/off switches (switch.py).
         zones = device.get("zones", []) if device_id else []
         for zone in zones:
-            if zone.get("Type") != ZONE_TYPE_OUTPUT:
+            if not is_pulse_output(zone):
                 continue
             zone_id = zone.get("ZoneId")
             zone_name = zone.get("Name")
@@ -168,11 +169,11 @@ class InimScenarioButton(
 class InimOutputButton(
     CoordinatorEntity[InimDataUpdateCoordinator], ButtonEntity
 ):
-    """Representation of an INIM command output (Type 4 zone).
+    """Representation of a monostable (pulse) INIM output.
 
-    Modelled as a button because the output is a momentary pulse driving a
-    step relay (toggle): each press sends one pulse and the panel exposes no
-    reliable on/off state.
+    Modelled as a button because the output is a momentary pulse, typically
+    driving a step relay (toggle): each press sends one pulse and the panel
+    exposes no reliable on/off state for the device behind it.
     """
 
     _attr_has_entity_name = True
@@ -245,8 +246,10 @@ class InimOutputButton(
         )
 
         try:
-            await self._api.activate_output(
-                self._device_id, self._zone_id, user_code
+            # Activating a monostable output sends a single pulse; the panel
+            # switches it back off on its own.
+            await self._api.set_output(
+                self._device_id, self._zone_id, user_code, on=True
             )
         except InimApiError as err:
             _LOGGER.error("Failed to toggle output %s: %s", self._zone_name, err)

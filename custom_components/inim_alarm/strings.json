@@ -53,23 +53,27 @@
         "description": "Configure polling, SIA-IP, scenario mapping and area arming modes.",
         "data": {
           "scan_interval": "Polling interval (seconds)",
+          "request_poll_interval": "Panel refresh interval (seconds)",
           "enable_sia": "Enable SIA-IP listener",
           "sia_port": "SIA-IP port",
           "sia_account": "SIA Account ID (optional)",
           "arm_away_scenario": "Armed Away scenario",
           "arm_home_scenario": "Armed Home scenario",
           "disarm_scenario": "Disarm scenario",
-          "away_only_areas": "Away-only areas"
+          "away_only_areas": "Away-only areas",
+          "require_code_to_disarm": "Require code to disarm"
         },
         "data_description": {
-          "scan_interval": "How often to poll for updates (10-300 seconds)",
+          "scan_interval": "How often to read the latest data from INIM Cloud (10-3600 seconds)",
+          "request_poll_interval": "How often the panel is asked to send fresh zone data to INIM Cloud (60-3600 seconds). INIM Cloud rate-limits these requests (about 250 per day), so values below the default of 450 seconds may hit the limit.",
           "enable_sia": "Enable local SIA-IP TCP listener for real-time updates from the panel",
           "sia_port": "TCP port for the SIA-IP listener (default: 6001)",
           "sia_account": "Filter messages by SIA account ID. Leave empty to accept all.",
           "arm_away_scenario": "Panel scenario to activate for Armed Away (e.g. Total). Leave empty to arm all areas.",
           "arm_home_scenario": "Panel scenario to activate for Armed Home (e.g. Night/partial). Leave empty to arm all areas.",
           "disarm_scenario": "Panel scenario to activate for Disarm. Leave empty to disarm all areas.",
-          "away_only_areas": "Areas that should offer Armed Away but not Armed Home."
+          "away_only_areas": "Areas that should offer Armed Away but not Armed Home.",
+          "require_code_to_disarm": "When a user code is configured, disarming from Home Assistant requires entering it. Turn off only if automations disarm without a code. Without a user code no keypad is shown and no code is checked."
         }
       },
       "area_scenarios": {
@@ -95,6 +99,12 @@
           "remove_area_scenario_mapping": "Delete all explicit scenario mappings for this area."
         }
       }
+    }
+  },
+  "issues": {
+    "request_poll_rate_limited": {
+      "title": "INIM Cloud is rate-limiting {device_name}",
+      "description": "INIM Cloud is rejecting refresh requests for {device_name} (rate limit). Zone states may be stale until it recovers; the integration pauses refresh requests and retries automatically.\n\nINIM Cloud allows about 250 refresh requests per day. The panel refresh interval is currently {request_poll_interval} seconds: if this keeps happening, increase the \"Panel refresh interval\" in the integration options."
     }
   },
   "services": {
@@ -133,6 +143,11 @@
           "description": "The ID of the scenario to activate"
         }
       }
+    }
+  },
+  "exceptions": {
+    "invalid_code": {
+      "message": "Invalid or missing alarm code."
     }
   }
 }

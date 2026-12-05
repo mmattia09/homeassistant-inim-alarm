@@ -26,12 +26,15 @@ from .const import (
     CONF_BRAND,
     CONF_DISARM_SCENARIO,
     CONF_ENABLE_SIA,
+    CONF_REQUEST_POLL_INTERVAL,
     CONF_SCAN_INTERVAL,
     CONF_SIA_ACCOUNT,
     CONF_SIA_PORT,
     CONF_REMOVE_AREA_SCENARIO_MAPPING,
+    CONF_REQUIRE_CODE_TO_DISARM,
     CONF_USER_CODE,
     DEFAULT_BRAND,
+    DEFAULT_REQUEST_POLL_INTERVAL_SECONDS,
     DEFAULT_SIA_PORT,
     DOMAIN,
 )
@@ -206,6 +209,7 @@ class InimAlarmOptionsFlow(config_entries.OptionsFlow):
             options = dict(self.config_entry.options)
             for key in (
                 CONF_SCAN_INTERVAL,
+                CONF_REQUEST_POLL_INTERVAL,
                 CONF_ENABLE_SIA,
                 CONF_SIA_PORT,
                 CONF_SIA_ACCOUNT,
@@ -213,6 +217,7 @@ class InimAlarmOptionsFlow(config_entries.OptionsFlow):
                 CONF_ARM_HOME_SCENARIO,
                 CONF_DISARM_SCENARIO,
                 CONF_AWAY_ONLY_AREAS,
+                CONF_REQUIRE_CODE_TO_DISARM,
             ):
                 options.pop(key, None)
             options.update(user_input)
@@ -220,6 +225,9 @@ class InimAlarmOptionsFlow(config_entries.OptionsFlow):
 
         # Get current values
         current_scan = self.config_entry.options.get(CONF_SCAN_INTERVAL, 30)
+        current_request_poll = self.config_entry.options.get(
+            CONF_REQUEST_POLL_INTERVAL, DEFAULT_REQUEST_POLL_INTERVAL_SECONDS
+        )
 
         current_sia = self.config_entry.options.get(
             CONF_ENABLE_SIA,
@@ -232,6 +240,9 @@ class InimAlarmOptionsFlow(config_entries.OptionsFlow):
         current_sia_account = self.config_entry.options.get(
             CONF_SIA_ACCOUNT,
             self.config_entry.data.get(CONF_SIA_ACCOUNT, ""),
+        )
+        current_require_code = self.config_entry.options.get(
+            CONF_REQUIRE_CODE_TO_DISARM, True
         )
 
         # Build the scenario list from the coordinator so users pick by name.
@@ -282,7 +293,11 @@ class InimAlarmOptionsFlow(config_entries.OptionsFlow):
                 vol.Required(
                     CONF_SCAN_INTERVAL,
                     default=current_scan,
-                ): vol.All(vol.Coerce(int), vol.Range(min=10, max=300)),
+                ): vol.All(vol.Coerce(int), vol.Range(min=10, max=3600)),
+                vol.Required(
+                    CONF_REQUEST_POLL_INTERVAL,
+                    default=current_request_poll,
+                ): vol.All(vol.Coerce(int), vol.Range(min=60, max=3600)),
                 vol.Optional(
                     CONF_ENABLE_SIA,
                     default=current_sia,
@@ -295,6 +310,10 @@ class InimAlarmOptionsFlow(config_entries.OptionsFlow):
                     CONF_SIA_ACCOUNT,
                     default=current_sia_account,
                 ): str,
+                vol.Optional(
+                    CONF_REQUIRE_CODE_TO_DISARM,
+                    default=current_require_code,
+                ): bool,
                 **scenario_schema,
                 **area_schema,
             }
