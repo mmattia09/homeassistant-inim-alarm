@@ -1,14 +1,15 @@
 # INIM Alarm Integration for Home Assistant
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
+<!-- ha-marketplace:exclude-start -->
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=mmattia09&repository=homeassistant-inim-alarm&category=integration)
 [![GitHub Release](https://img.shields.io/github/release/mmattia09/homeassistant-inim-alarm.svg)](https://github.com/mmattia09/homeassistant-inim-alarm/releases)
-[![License](https://img.shields.io/github/license/pla10/homeassistant_inim_alarm.svg)](LICENSE)
-
-[![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=inim_alarm)
+[![Validate](https://github.com/mmattia09/homeassistant-inim-alarm/actions/workflows/validate.yaml/badge.svg)](https://github.com/mmattia09/homeassistant-inim-alarm/actions/workflows/validate.yaml)
+[![License](https://img.shields.io/github/license/mmattia09/homeassistant-inim-alarm.svg)](LICENSE)
+<!-- ha-marketplace:exclude-end -->
 
 A Home Assistant custom integration for INIM alarm systems (SmartLiving, Prime, etc.) via INIM Cloud, with optional local real-time updates.
 
-> **This fork** ([mmattia09](https://github.com/mmattia09/homeassistant-inim-alarm)) adds support for INIM Cloud resellers by making the **brand configurable**, and exposes **command outputs** (e.g. a light on a step relay) as buttons. It is tested against **Sicurit Cloud Combimax Evolution** (INIM-based, `ModelFamily "CE"`). See [Fork changes](#-fork-changes).
+> **This fork** ([mmattia09](https://github.com/mmattia09/homeassistant-inim-alarm)) of [pla10/homeassistant_inim_alarm](https://github.com/pla10/homeassistant_inim_alarm) adds support for INIM Cloud **resellers** (configurable brand), a panel refresh that actually reaches the panel, and **pulse outputs as buttons** (e.g. a light on a step relay). It stays in sync with upstream and is tested against **Sicurit Cloud Combimax Evolution** (INIM-based, `ModelFamily "CE"`). See [Fork changes](#-fork-changes).
 
 ## ✨ Features
 
@@ -28,7 +29,7 @@ A Home Assistant custom integration for INIM alarm systems (SmartLiving, Prime, 
 - 🌡️ **Temperature Sensors** - Monitor JOY MAX keyboard temperatures
 - ⚠️ **Fault Sensors** - Monitor system faults
 - 🎬 **Scenario Buttons** - Quick buttons to activate any scenario (disabled by default for security)
-- 💡 **Command Output Buttons** - Toggle command outputs (Type 4 zones), e.g. a light on a step relay — one press = one pulse
+- 💡 **Outputs** - Bistable outputs as on/off switches; monostable (pulse) outputs, e.g. a light on a step relay, as buttons
 - 🏷️ **Configurable Brand** - Works with INIM Cloud resellers (e.g. Sicurit Combimax), not only Inim Home
 - ⚙️ **Configurable Options** - Customize polling interval and SIA-IP settings
 - 🔄 **Automatic token refresh** - Handles token expiration automatically
@@ -40,13 +41,15 @@ The integration supports three communication channels for maximum reliability an
 
 | Channel | Latency | Direction | Use Case |
 |---------|---------|-----------|----------|
-| **REST API** (polling) | ~35s | HA → Cloud → Panel | Full state refresh (fallback) |
 | **WebSocket** (cloud push) | 1-3s | Panel → Cloud → HA | Alarm events, arming/disarming |
+| **State read** (`GetDevicesExtended`) | polling interval (30s) | HA → Cloud | Reads the state INIM Cloud holds |
+| **Panel refresh** (`RequestPoll`) | panel refresh interval (450s) | HA → Cloud → Panel | Makes the panel report fresh state, e.g. keypad changes |
 | **SIA-IP** (local push) | < 1s | Panel → HA (direct LAN) | Zone open/close, tamper, burglar alarm |
 
 - **WebSocket** is always active and provides near-instant notifications for alarm-critical events (sirens, arming state changes) via INIM Cloud.
+- **Panel refresh** is what brings changes the cloud did not hear about (for example a keypad disarm) into Home Assistant. INIM Cloud rate-limits it (~250/day), so it runs on its own, slower interval.
 - **SIA-IP** is an optional local listener that receives SIA-DC09 messages directly from the panel over your LAN — no cloud dependency, sub-second latency for all sensor events.
-- **Polling** acts as a safety net to reconcile state. When SIA-IP is enabled, polling is automatically reduced to every 5 minutes.
+- When SIA-IP is enabled, state reads are automatically reduced to every 5 minutes.
 
 ## 📋 Supported Devices
 
@@ -62,26 +65,36 @@ This integration works with INIM alarm panels connected to INIM Cloud:
 1. An INIM alarm system registered on INIM Cloud
 2. Your cloud app credentials — **Inim Home** (brand `0`) or **Sicurit Cloud Combimax Evolution** (brand `1`) — email and password
 3. Your alarm **User Code** (the PIN you use to arm/disarm)
-4. Home Assistant 2024.1.0 or newer
+4. Home Assistant 2025.10.0 or newer
 
+<!-- ha-marketplace:exclude-start -->
 ## 🚀 Installation
 
-### HACS (Recommended)
+### Marketplace (Home Assistant 2026.11 and newer)
 
-1. Open HACS in Home Assistant
-2. Click on "Integrations"
-3. Click the three dots menu (⋮) → "Custom repositories"
-4. Add repository URL: `https://github.com/mmattia09/homeassistant-inim-alarm`
-5. Select category: "Integration" → Click "Add"
-6. Search for "INIM Alarm" and click "Download"
-7. Restart Home Assistant
-8. Go to **Settings** → **Devices & Services** → **+ Add Integration** → Search "INIM Alarm"
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=mmattia09&repository=homeassistant-inim-alarm&category=integration)
+
+Or add it by hand:
+
+1. Go to **Settings** → **Marketplace**
+2. In the upper-right corner, select **Add from link**
+3. Under **GitHub link**, enter `mmattia09/homeassistant-inim-alarm` and select **Add** (connect GitHub if asked)
+4. Open **INIM Alarm**, select **Download**, then restart Home Assistant
+
+### HACS (Home Assistant 2026.10 and older)
+
+1. Open **HACS** → three dots menu (⋮) → **Custom repositories**
+2. Add `https://github.com/mmattia09/homeassistant-inim-alarm` with category **Integration**
+3. Search for **INIM Alarm**, select **Download**, then restart Home Assistant
+
+> Coming from HACS? After upgrading to Home Assistant 2026.11, HACS becomes the Marketplace and this repository keeps updating there; nothing to reinstall.
 
 ### Manual Installation
 
-1. Download this repository or the branch you want to test
-2. Copy the contents of `custom_components/inim_alarm/` to `config/custom_components/inim_alarm/`
+1. Download `inim_alarm.zip` from the [latest release](https://github.com/mmattia09/homeassistant-inim-alarm/releases/latest)
+2. Extract it into `config/custom_components/inim_alarm/`
 3. Restart Home Assistant
+<!-- ha-marketplace:exclude-end -->
 
 ## ⚙️ Configuration
 
@@ -245,37 +258,41 @@ or turn off **Require code to disarm** in the integration options. Without a use
 
 > **Note:** Scenario buttons and the `inim_alarm.activate_scenario` service do not ask for a code. Restrict access to them if a scenario disarms the alarm.
 
-## 📖 Services
+## 📖 Actions
 
 ```yaml
 # Arm Away (all areas)
-service: alarm_control_panel.alarm_arm_away
+action: alarm_control_panel.alarm_arm_away
 target:
   entity_id: alarm_control_panel.your_alarm
 
-# Disarm (all areas)
-service: alarm_control_panel.alarm_disarm
+# Disarm (all areas) — needs the code when "Require code to disarm" is on
+action: alarm_control_panel.alarm_disarm
 target:
   entity_id: alarm_control_panel.your_alarm
+data:
+  code: "1234"
 
-# Arm specific area
-service: alarm_control_panel.alarm_arm_away
+# Arm a specific area
+action: alarm_control_panel.alarm_arm_away
 target:
   entity_id: alarm_control_panel.perimetrale_pt
 
-# Bypass Zone
-service: inim_alarm.bypass_zone
+# Bypass a zone (device_id is the INIM device id shown in the entity attributes)
+action: inim_alarm.bypass_zone
 data:
   device_id: 12345
   zone_id: 1
   bypass: true  # false to reinstate
 
-# Activate Scenario (advanced)
-service: inim_alarm.activate_scenario
+# Activate a scenario (advanced)
+action: inim_alarm.activate_scenario
 data:
   device_id: 12345
   scenario_id: 2
 ```
+
+`inim_alarm.*` actions report a wrong `device_id`, a missing user code or a failed cloud call as an error in the UI instead of failing silently.
 
 ## 🤖 Example Automations
 
@@ -283,12 +300,12 @@ data:
 ```yaml
 automation:
   - alias: "Arm alarm when leaving"
-    trigger:
-      - platform: state
+    triggers:
+      - trigger: state
         entity_id: zone.home
         to: "0"
-    action:
-      - service: alarm_control_panel.alarm_arm_away
+    actions:
+      - action: alarm_control_panel.alarm_arm_away
         target:
           entity_id: alarm_control_panel.your_alarm
 ```
@@ -297,11 +314,11 @@ automation:
 ```yaml
 automation:
   - alias: "Arm ground floor at night"
-    trigger:
-      - platform: time
+    triggers:
+      - trigger: time
         at: "23:00:00"
-    action:
-      - service: alarm_control_panel.alarm_arm_away
+    actions:
+      - action: alarm_control_panel.alarm_arm_away
         target:
           entity_id: alarm_control_panel.perimetrale_pt
 ```
@@ -310,18 +327,18 @@ automation:
 ```yaml
 automation:
   - alias: "Window opened while armed"
-    trigger:
-      - platform: state
+    triggers:
+      - trigger: state
         entity_id: binary_sensor.your_alarm_living_room_window
         to: "on"
-    condition:
+    conditions:
       - condition: not
         conditions:
           - condition: state
             entity_id: alarm_control_panel.your_alarm
             state: disarmed
-    action:
-      - service: notify.mobile_app
+    actions:
+      - action: notify.mobile_app
         data:
           message: "Window opened while alarm is armed!"
 ```
@@ -330,12 +347,12 @@ automation:
 ```yaml
 automation:
   - alias: "Low voltage warning"
-    trigger:
-      - platform: numeric_state
+    triggers:
+      - trigger: numeric_state
         entity_id: sensor.your_alarm_voltage
         below: 12
-    action:
-      - service: notify.mobile_app
+    actions:
+      - action: notify.mobile_app
         data:
           message: "Alarm system voltage is low: {{ states('sensor.your_alarm_voltage') }}V"
 ```
@@ -352,7 +369,8 @@ automation:
 ## 🐛 Troubleshooting
 
 ### Cannot connect
-- Verify credentials work in Inim Home app
+- Verify the credentials work in the app you use (Inim Home or Sicurit Cloud Combimax Evolution)
+- *"Invalid username or password"* with correct credentials usually means the wrong **Brand**: Inim Home accounts use `0`, Sicurit/Combimax accounts use `1`
 - Check internet connection
 
 ### Entities not updating
@@ -381,14 +399,34 @@ logger:
 
 ## 🍴 Fork changes
 
-This fork adds, on top of upstream [pla10](https://github.com/pla10/homeassistant_inim_alarm):
+This fork tracks upstream [pla10/homeassistant_inim_alarm](https://github.com/pla10/homeassistant_inim_alarm) and adds:
 
-- **Configurable brand** (`v2.4.1`) — the login (`RegisterClient`) and WebSocket handshake previously hardcoded brand `0` (Inim Home), which rejects reseller accounts. A **Brand** field (default `1`) makes the integration work with **Sicurit Cloud Combimax Evolution** and other INIM Cloud resellers.
-- **Command-output buttons** (`v2.4.2`) — command outputs (INIM zone `Type == 4`, e.g. a light on a step relay) are exposed as **buttons** that send a single toggle pulse (`InsertZone`, `Mode 0` / `Value 1`) with your user code.
-- **Real-time state refresh** (`v2.4.3`) — `RequestPoll` now uses `Type 1` (the poll the mobile app performs), so manual/keypad changes actually reach HA instead of staying stale until the app is refreshed.
-- **Rate-limit fix** (`v2.5.0`) — `RequestPoll` was sent every scan interval (~120/h), which trips an INIM Cloud `429 Too Many Requests` after a few hours and then never recovers (updates silently stop). It is now throttled to a reconciliation every ~10 min (`REQUEST_POLL_INTERVAL_SECONDS`); real-time updates come from the WebSocket, and `GetDevicesExtended` reads (not rate-limited) keep running at the scan interval.
+- **Configurable brand** — the login (`RegisterClient`) and the WebSocket handshake hardcode brand `0` (Inim Home) upstream, which rejects reseller accounts with *"Invalid username or password"*. The **Brand** field (default `1`) makes the integration work with **Sicurit Cloud Combimax Evolution** and other INIM Cloud resellers.
+- **Panel refresh that reaches the panel** — `RequestPoll` uses `Type 1`, the poll the mobile app sends on refresh. Upstream's `Type 5` is accepted by INIM Cloud but does not make the panel report: verified live, a keypad change stayed invisible with `Type 5` and appeared within seconds with `Type 1`.
+- **Pulse outputs as buttons** — outputs with a monostable time (`Monost` ≠ 0), such as a light on a step relay, are buttons (one press = one pulse) instead of on/off switches, whose state would be meaningless for them.
+- **Request timeout** — every INIM Cloud request gives up after 30 s, so a stalled connection can no longer freeze state updates.
+- **Marketplace ready** — `hacs.json`, brand icon, manifest and validation workflows follow the Home Assistant Marketplace (2026.11) requirements; tests run in CI.
 
-Verified end-to-end against `api.inimcloud.com` with a Sicurit Combimax 1050 (`ModelFamily "CE"`).
+### History
+
+| Version | Change |
+|---------|--------|
+| `2.6.0` | Synced with upstream (rate-limit backoff, alarm code check, output switches, SIA-IP zone updates); `entry.runtime_data`; services find the panel by `device_id` and report errors; request timeout; Marketplace packaging; test suite |
+| `2.5.0` | `RequestPoll` throttled after INIM Cloud `429` rate limits (now superseded by upstream's configurable throttle with backoff) |
+| `2.4.3` | `RequestPoll` `Type 1` |
+| `2.4.2` | Output buttons |
+| `2.4.1` | Configurable brand |
+
+## 🧪 Development
+
+```bash
+uv venv --python 3.14
+uv pip install pytest-homeassistant-custom-component ruff
+.venv/bin/ruff check custom_components tests
+.venv/bin/python -m pytest
+```
+
+The tests run the integration inside a real Home Assistant instance with INIM Cloud mocked, so they need no account and never touch a real panel.
 
 ## 🤝 Contributing
 
@@ -408,6 +446,6 @@ MIT License - see [LICENSE](LICENSE)
 ## 👏 Credits
 
 - Original project developed by [Placido Falqueto](https://github.com/pla10)
-- This fork by [@mmattia09](https://github.com/mmattia09) adds configurable brand (Sicurit Combimax) and command-output buttons
+- This fork by [@mmattia09](https://github.com/mmattia09): reseller brand support (Sicurit Combimax), panel refresh fix, pulse outputs, Marketplace packaging
 - Thanks to [@thekoma](https://github.com/thekoma) for WebSocket improvements and SIA-IP concept
 - Thanks to the Home Assistant community

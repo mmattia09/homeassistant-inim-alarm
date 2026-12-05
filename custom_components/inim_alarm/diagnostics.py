@@ -5,11 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_USER_CODE, DOMAIN
+from .const import CONF_USER_CODE
+from .coordinator import InimConfigEntry
 
 TO_REDACT = {
     CONF_PASSWORD,
@@ -25,13 +25,13 @@ TO_REDACT = {
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: InimConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    data = hass.data[DOMAIN].get(entry.entry_id, {})
-    coordinator = data.get("coordinator")
-    api = data.get("api")
-    
+    runtime_data = getattr(entry, "runtime_data", None)
+    coordinator = runtime_data.coordinator if runtime_data else None
+    api = runtime_data.api if runtime_data else None
+
     diagnostics_data: dict[str, Any] = {
         "config_entry": {
             "entry_id": entry.entry_id,

@@ -9,9 +9,9 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant import config_entries
+from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import InimApi, InimApiError, InimAuthError
@@ -100,7 +100,7 @@ class InimAlarmConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Handle the initial step."""
         errors: dict[str, str] = {}
 
@@ -132,13 +132,13 @@ class InimAlarmConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_reauth(
         self, entry_data: dict[str, Any]
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Handle reauthorization."""
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Handle reauthorization confirmation."""
         errors: dict[str, str] = {}
 
@@ -194,7 +194,7 @@ class InimAlarmOptionsFlow(config_entries.OptionsFlow):
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Manage the options."""
         return self.async_show_menu(
             step_id="init",
@@ -203,7 +203,7 @@ class InimAlarmOptionsFlow(config_entries.OptionsFlow):
 
     async def async_step_general(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Manage general integration options."""
         if user_input is not None:
             options = dict(self.config_entry.options)
@@ -326,7 +326,7 @@ class InimAlarmOptionsFlow(config_entries.OptionsFlow):
 
     async def async_step_area_scenarios(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Select an area to configure."""
         area_options = self._build_area_mapping_options()
 
@@ -359,7 +359,7 @@ class InimAlarmOptionsFlow(config_entries.OptionsFlow):
 
     async def async_step_area_scenario(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Configure explicit scenarios for the selected area."""
         if (
             self._selected_area_ref is None
@@ -438,7 +438,7 @@ class InimAlarmOptionsFlow(config_entries.OptionsFlow):
         options: list[selector.SelectOptionDict] = []
         seen: set[str] = set()
         try:
-            coordinator = self.hass.data[DOMAIN][self.config_entry.entry_id]["coordinator"]
+            coordinator = self.config_entry.runtime_data.coordinator
             for device in coordinator.data.get("devices", []):
                 if device_id is not None and device.get("device_id") != device_id:
                     continue
@@ -464,7 +464,7 @@ class InimAlarmOptionsFlow(config_entries.OptionsFlow):
         """Return areas with device-scoped values for scenario mappings."""
         options: list[selector.SelectOptionDict] = []
         try:
-            coordinator = self.hass.data[DOMAIN][self.config_entry.entry_id]["coordinator"]
+            coordinator = self.config_entry.runtime_data.coordinator
             devices = coordinator.data.get("devices", [])
             show_device_name = len(devices) > 1
             for device in devices:
@@ -503,7 +503,7 @@ class InimAlarmOptionsFlow(config_entries.OptionsFlow):
         options: list[selector.SelectOptionDict] = []
         seen: set[str] = set()
         try:
-            coordinator = self.hass.data[DOMAIN][self.config_entry.entry_id]["coordinator"]
+            coordinator = self.config_entry.runtime_data.coordinator
             for device in coordinator.data.get("devices", []):
                 for area in device.get("areas", []):
                     area_id = area.get("AreaId")

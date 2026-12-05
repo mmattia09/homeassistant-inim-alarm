@@ -6,15 +6,14 @@ import logging
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import InimApi, InimApiError
 from .const import CONF_USER_CODE, DOMAIN, MANUFACTURER
-from .coordinator import InimDataUpdateCoordinator
+from .coordinator import InimConfigEntry, InimDataUpdateCoordinator
 from .helpers import is_output, is_pulse_output
 
 _LOGGER = logging.getLogger(__name__)
@@ -22,14 +21,14 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: InimConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up INIM bypass and output switches from a config entry."""
-    data = hass.data[DOMAIN][entry.entry_id]
-    coordinator: InimDataUpdateCoordinator = data["coordinator"]
-    api: InimApi = data["api"]
-    options: dict = data.get("options", {})
+    data = entry.runtime_data
+    coordinator = data.coordinator
+    api = data.api
+    options = data.options
 
     entities = []
 

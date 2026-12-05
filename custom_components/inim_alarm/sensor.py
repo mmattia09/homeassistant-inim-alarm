@@ -10,15 +10,13 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfElectricPotential, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
-    AREA_ARMED_ARMED,
     AREA_ARMED_DISARMED,
     ATTR_ALARM_MEMORY,
     ATTR_AREA_ID,
@@ -27,7 +25,7 @@ from .const import (
     DOMAIN,
     MANUFACTURER,
 )
-from .coordinator import InimDataUpdateCoordinator
+from .coordinator import InimConfigEntry, InimDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,12 +40,12 @@ ARMED_STATUS_MAP = {
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: InimConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up INIM sensors from a config entry."""
-    data = hass.data[DOMAIN][entry.entry_id]
-    coordinator: InimDataUpdateCoordinator = data["coordinator"]
+    data = entry.runtime_data
+    coordinator = data.coordinator
 
     entities: list[SensorEntity] = []
     

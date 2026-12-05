@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
@@ -30,6 +29,9 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# Upper bound for one INIM Cloud request (RequestPoll answers within seconds)
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
 
 # The whole request (Token, credentials, user code) travels in the ?req= query
 # string, so it must never end up in exception messages or logs.
@@ -103,7 +105,9 @@ class InimApi:
         _LOGGER.debug("API Request: %s", request_data.get("Method"))
         
         try:
-            async with session.get(url, headers=API_HEADERS) as response:
+            async with session.get(
+                url, headers=API_HEADERS, timeout=REQUEST_TIMEOUT
+            ) as response:
                 if response.status == 429:
                     raise InimRateLimitError(
                         "Rate limited by INIM Cloud (HTTP 429)", 429
@@ -145,6 +149,12 @@ class InimApi:
         except aiohttp.ClientError as err:
             raise InimApiError(
                 f"Connection error: {type(err).__name__}: {_redact(str(err))}"
+            ) from None
+        except TimeoutError:
+            # Without a timeout a stalled connection would hang the refresh
+            # forever, and the coordinator skips refreshes while one is running.
+            raise InimApiError(
+                f"Timeout after {REQUEST_TIMEOUT.total:.0f}s waiting for INIM Cloud"
             ) from None
 
     async def authenticate(self) -> bool:

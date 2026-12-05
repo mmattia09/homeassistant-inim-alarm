@@ -1,0 +1,26 @@
+[project]
+name = "homeassistant-inim-alarm"
+version = "0.0.0"
+description = "Home Assistant custom integration for INIM alarm systems via INIM Cloud (development tooling only; the integration version lives in manifest.json)."
+requires-python = ">=3.13"
+
+[dependency-groups]
+dev = [
+    "pytest-homeassistant-custom-component",
+    "ruff",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+[tool.ruff.lint]
+# Real errors only: the integration code largely follows upstream (pla10), and
+# style-only rewrites would turn every future upstream merge into conflicts.
+select = ["F", "E9", "ASYNC"]

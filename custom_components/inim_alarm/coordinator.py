@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -36,14 +38,28 @@ def _request_poll_issue_id(device_id: int) -> str:
     return f"{REQUEST_POLL_ISSUE_PREFIX}{device_id}"
 
 
+@dataclass
+class InimRuntimeData:
+    """Objects shared by the platforms of a loaded config entry."""
+
+    api: InimApi
+    coordinator: InimDataUpdateCoordinator
+    options: dict[str, Any] = field(default_factory=dict)
+    sia_server: asyncio.Server | None = None
+
+
+type InimConfigEntry = ConfigEntry[InimRuntimeData]
+
+
 class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Class to manage fetching INIM data."""
 
-    config_entry: ConfigEntry
+    config_entry: InimConfigEntry
 
     def __init__(
         self,
         hass: HomeAssistant,
+        config_entry: InimConfigEntry,
         api: InimApi,
         update_interval: timedelta = DEFAULT_SCAN_INTERVAL,
         request_poll_interval: timedelta = timedelta(
@@ -54,6 +70,7 @@ class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=config_entry,
             name=DOMAIN,
             update_interval=update_interval,
         )
@@ -89,7 +106,6 @@ class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # RequestPoll. The panel can take a few seconds to respond, so allow
             # some margin (a short wait occasionally misses the first cycle).
             if poll_requested:
-                import asyncio
                 await asyncio.sleep(8)
             
             # Now get devices with all data (should have fresh state)

@@ -12,11 +12,10 @@ from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelState,
     CodeFormat,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import InimApi
@@ -41,7 +40,7 @@ from .const import (
     DOMAIN,
     MANUFACTURER,
 )
-from .coordinator import InimDataUpdateCoordinator
+from .coordinator import InimConfigEntry, InimDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -110,14 +109,14 @@ def _validate_code(
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: InimConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up INIM alarm control panel from a config entry."""
-    data = hass.data[DOMAIN][entry.entry_id]
-    coordinator: InimDataUpdateCoordinator = data["coordinator"]
-    api: InimApi = data["api"]
-    options: dict = data.get("options", {})
+    data = entry.runtime_data
+    coordinator = data.coordinator
+    api = data.api
+    options = data.options
 
     entities = []
     
@@ -263,18 +262,16 @@ class InimAlarmControlPanel(
             if area.get("Alarm", False):
                 return AlarmControlPanelState.TRIGGERED
         
-        # Check if all configured areas are disarmed
-        all_disarmed = True
+        # Check whether any configured area is armed
         any_armed = False
-        
+
         for area in areas:
             area_id = area.get("AreaId")
             if area_id not in self._area_ids:
                 continue  # Skip unconfigured areas
-            
+
             armed = area.get("Armed", AREA_ARMED_DISARMED)
             if armed != AREA_ARMED_DISARMED:
-                all_disarmed = False
                 any_armed = True
         
         if any_armed:
