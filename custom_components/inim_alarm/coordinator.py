@@ -15,6 +15,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .api import InimApi, InimApiError, InimAuthError, InimRateLimitError
+from .schedule import Period, interval_at
 from .websocket import InimWebSocketClient
 from .const import (
     CHANGED_BY_EXTERNAL,
@@ -65,6 +66,7 @@ class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         request_poll_interval: timedelta = timedelta(
             seconds=DEFAULT_REQUEST_POLL_INTERVAL_SECONDS
         ),
+        request_poll_schedule: list[Period] | None = None,
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(
@@ -83,11 +85,20 @@ class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_changed_by: dict[str, str] = {}
         self._last_changed_at: dict[str, datetime] = {}
         self._request_poll_interval = request_poll_interval
+        self._request_poll_schedule = request_poll_schedule or []
         self._last_request_poll: dict[int, datetime] = {}
         self._request_poll_backoff_until: dict[int, datetime] = {}
         self._request_poll_failures: dict[int, int] = {}
         self._request_poll_rate_limits: dict[int, int] = {}
         self._request_poll_rate_limited: dict[int, bool] = {}
+
+    @property
+    def request_poll_interval(self) -> timedelta:
+        """Return the RequestPoll interval in force now (local time of day)."""
+        return (
+            interval_at(self._request_poll_schedule, dt_util.now().time())
+            or self._request_poll_interval
+        )
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch data from INIM API."""
@@ -176,13 +187,14 @@ class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return False
             del self._request_poll_backoff_until[device_id]
 
+        interval = self.request_poll_interval
         last_poll = self._last_request_poll.get(device_id)
-        if last_poll is not None and now - last_poll < self._request_poll_interval:
+        if last_poll is not None and now - last_poll < interval:
             _LOGGER.debug(
                 "Skipping RequestPoll for device %s: last sent %ds ago (interval %ds)",
                 device_id,
                 (now - last_poll).total_seconds(),
-                self._request_poll_interval.total_seconds(),
+                interval.total_seconds(),
             )
             return False
 
@@ -281,7 +293,7 @@ class InimDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             translation_placeholders={
                 "device_name": device_name,
                 "request_poll_interval": str(
-                    int(self._request_poll_interval.total_seconds())
+                    int(self.request_poll_interval.total_seconds())
                 ),
             },
         )

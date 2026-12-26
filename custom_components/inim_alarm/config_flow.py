@@ -27,6 +27,7 @@ from .const import (
     CONF_DISARM_SCENARIO,
     CONF_ENABLE_SIA,
     CONF_REQUEST_POLL_INTERVAL,
+    CONF_REQUEST_POLL_SCHEDULE,
     CONF_SCAN_INTERVAL,
     CONF_SIA_ACCOUNT,
     CONF_SIA_PORT,
@@ -37,6 +38,14 @@ from .const import (
     DEFAULT_REQUEST_POLL_INTERVAL_SECONDS,
     DEFAULT_SIA_PORT,
     DOMAIN,
+    REQUEST_POLL_DAILY_LIMIT,
+)
+from .schedule import (
+    FIELD_INTERVAL,
+    FIELD_START,
+    DuplicateStartError,
+    parse_schedule,
+    requests_per_day,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,6 +58,34 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
         vol.Required(CONF_USER_CODE): str,  # Required for bypass/area control
         # INIM Cloud brand id: "0" = INIM Home, "1" = Sicurit Combimax Evolution
         vol.Required(CONF_BRAND, default=DEFAULT_BRAND): str,
+    }
+)
+
+REFRESH_SCHEDULE_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_REQUEST_POLL_SCHEDULE): selector.ObjectSelector(
+            {
+                "multiple": True,
+                "label_field": FIELD_START,
+                "description_field": FIELD_INTERVAL,
+                "translation_key": "refresh_schedule",
+                "fields": {
+                    FIELD_START: {"required": True, "selector": {"time": {}}},
+                    FIELD_INTERVAL: {
+                        "required": True,
+                        "selector": {
+                            "number": {
+                                "min": 1,
+                                "max": 60,
+                                "step": 0.5,
+                                "mode": "box",
+                                "unit_of_measurement": "min",
+                            }
+                        },
+                    },
+                },
+            }
+        )
     }
 )
 
@@ -191,6 +228,7 @@ class InimAlarmOptionsFlow(config_entries.OptionsFlow):
     _selected_area_ref: str | None = None
     _selected_area_name: str | None = None
     _selected_device_id: int | None = None
+    _schedule_draft: list[dict[str, Any]] | None = None
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -198,7 +236,7 @@ class InimAlarmOptionsFlow(config_entries.OptionsFlow):
         """Manage the options."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["general", "area_scenarios"],
+            menu_options=["general", "refresh_schedule", "area_scenarios"],
         )
 
     async def async_step_general(
@@ -323,6 +361,84 @@ class InimAlarmOptionsFlow(config_entries.OptionsFlow):
             step_id="general",
             data_schema=options_schema,
         )
+
+    async def async_step_refresh_schedule(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Edit how often the panel is refreshed at each time of day."""
+        errors: dict[str, str] = {}
+        if self._schedule_draft is None:
+            self._schedule_draft = self.config_entry.options.get(
+                CONF_REQUEST_POLL_SCHEDULE, []
+            )
+        requests = 0
+
+        if user_input is not None:
+            self._schedule_draft = sorted(
+                user_input.get(CONF_REQUEST_POLL_SCHEDULE, []),
+                key=lambda entry: entry[FIELD_START],
+            )
+            try:
+                periods = parse_schedule(self._schedule_draft)
+            except DuplicateStartError:
+                errors["base"] = "duplicate_start"
+            else:
+                requests = requests_per_day(periods)
+                if requests > REQUEST_POLL_DAILY_LIMIT:
+                    errors["base"] = "over_daily_limit"
+                elif periods:
+                    return await self.async_step_refresh_schedule_summary()
+                else:
+                    return await self.async_step_refresh_schedule_save()
+
+        fixed_seconds = self.config_entry.options.get(
+            CONF_REQUEST_POLL_INTERVAL, DEFAULT_REQUEST_POLL_INTERVAL_SECONDS
+        )
+        return self.async_show_form(
+            step_id="refresh_schedule",
+            data_schema=self.add_suggested_values_to_schema(
+                REFRESH_SCHEDULE_SCHEMA,
+                {CONF_REQUEST_POLL_SCHEDULE: self._schedule_draft},
+            ),
+            errors=errors,
+            description_placeholders={
+                "fixed_interval": f"{fixed_seconds / 60:g}",
+                "requests": str(requests),
+                "limit": str(REQUEST_POLL_DAILY_LIMIT),
+            },
+        )
+
+    async def async_step_refresh_schedule_summary(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the resulting day and its cost before saving."""
+        periods = parse_schedule(self._schedule_draft or [])
+        rows = "\n".join(
+            f"| {period.start:%H:%M} – {period.end:%H:%M} "
+            f"| {period.interval.total_seconds() / 60:g} min "
+            f"| {period.requests:.0f} |"
+            for period in periods
+        )
+        return self.async_show_menu(
+            step_id="refresh_schedule_summary",
+            menu_options=["refresh_schedule_save", "refresh_schedule"],
+            description_placeholders={
+                "rows": rows,
+                "requests": str(requests_per_day(periods)),
+                "limit": str(REQUEST_POLL_DAILY_LIMIT),
+            },
+        )
+
+    async def async_step_refresh_schedule_save(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Store the schedule, or go back to the fixed interval if it is empty."""
+        options = dict(self.config_entry.options)
+        if self._schedule_draft:
+            options[CONF_REQUEST_POLL_SCHEDULE] = self._schedule_draft
+        else:
+            options.pop(CONF_REQUEST_POLL_SCHEDULE, None)
+        return self.async_create_entry(title="", data=options)
 
     async def async_step_area_scenarios(
         self, user_input: dict[str, Any] | None = None

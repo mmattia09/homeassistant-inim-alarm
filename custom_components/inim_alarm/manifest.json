@@ -9,5 +9,5 @@
   "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/mmattia09/homeassistant-inim-alarm/issues",
   "requirements": [],
-  "version": "2.6.0"
+  "version": "2.7.0"
 }

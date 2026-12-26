@@ -37,7 +37,9 @@
   },
   "options": {
     "error": {
-      "mapping_required": "Select at least one scenario or enable Remove mapping."
+      "mapping_required": "Select at least one scenario or enable Remove mapping.",
+      "duplicate_start": "Two rows start at the same time. Keep only one.",
+      "over_daily_limit": "This schedule sends {requests} refreshes per day, but INIM Cloud stops answering after about {limit}. Lengthen some intervals."
     },
     "step": {
       "init": {
@@ -45,6 +47,7 @@
         "description": "Choose which settings to configure.",
         "menu_options": {
           "general": "General settings",
+          "refresh_schedule": "Refresh frequency by time of day",
           "area_scenarios": "Per-area scenario mappings"
         }
       },
@@ -65,7 +68,7 @@
         },
         "data_description": {
           "scan_interval": "How often to read the latest data from INIM Cloud (10-3600 seconds)",
-          "request_poll_interval": "How often the panel is asked to send fresh zone data to INIM Cloud (60-3600 seconds). INIM Cloud rate-limits these requests (about 250 per day), so values below the default of 450 seconds may hit the limit.",
+          "request_poll_interval": "How often the panel is asked to send fresh zone data to INIM Cloud (60-3600 seconds). INIM Cloud rate-limits these requests (about 250 per day), so values below the default of 450 seconds may hit the limit. Not used while a schedule by time of day is set.",
           "enable_sia": "Enable local SIA-IP TCP listener for real-time updates from the panel",
           "sia_port": "TCP port for the SIA-IP listener (default: 6001)",
           "sia_account": "Filter messages by SIA account ID. Leave empty to accept all.",
@@ -74,6 +77,21 @@
           "disarm_scenario": "Panel scenario to activate for Disarm. Leave empty to disarm all areas.",
           "away_only_areas": "Areas that should offer Armed Away but not Armed Home.",
           "require_code_to_disarm": "When a user code is configured, disarming from Home Assistant requires entering it. Turn off only if automations disarm without a code. Without a user code no keypad is shown and no code is checked."
+        }
+      },
+      "refresh_schedule": {
+        "title": "Refresh frequency by time of day",
+        "description": "Add one row for each change during the day, like a thermostat program: from what time, and how often the panel is refreshed. Each row applies until the next one, also past midnight.\n\nWithout rows, the panel is refreshed every {fixed_interval} minutes all day (general settings). INIM Cloud accepts about {limit} refreshes per day: you will see the total before saving.",
+        "data": {
+          "request_poll_schedule": "Schedule"
+        }
+      },
+      "refresh_schedule_summary": {
+        "title": "Check the schedule",
+        "description": "| Time | Refresh every | Refreshes per day |\n|---|---|---|\n{rows}\n\n**Total: {requests} of about {limit} per day.** Refreshing from the mobile app may count too.",
+        "menu_options": {
+          "refresh_schedule_save": "Save",
+          "refresh_schedule": "Edit"
         }
       },
       "area_scenarios": {
@@ -104,7 +122,7 @@
   "issues": {
     "request_poll_rate_limited": {
       "title": "INIM Cloud is rate-limiting {device_name}",
-      "description": "INIM Cloud is rejecting refresh requests for {device_name} (rate limit). Zone states may be stale until it recovers; the integration pauses refresh requests and retries automatically.\n\nINIM Cloud allows about 250 refresh requests per day. The panel refresh interval is currently {request_poll_interval} seconds: if this keeps happening, increase the \"Panel refresh interval\" in the integration options."
+      "description": "INIM Cloud is rejecting refresh requests for {device_name} (rate limit). Zone states may be stale until it recovers; the integration pauses refresh requests and retries automatically.\n\nINIM Cloud allows about 250 refresh requests per day. The panel refresh interval is currently {request_poll_interval} seconds: if this keeps happening, increase the \"Panel refresh interval\" in the integration options. If you use a schedule by time of day, lengthen its intervals instead."
     }
   },
   "services": {
@@ -148,6 +166,20 @@
   "exceptions": {
     "invalid_code": {
       "message": "Invalid or missing alarm code."
+    }
+  },
+  "selector": {
+    "refresh_schedule": {
+      "fields": {
+        "start": {
+          "name": "From",
+          "description": "Local time from which this frequency applies"
+        },
+        "interval": {
+          "name": "Refresh every",
+          "description": "Minutes between two refreshes (1-60)"
+        }
+      }
     }
   }
 }

@@ -34,6 +34,7 @@ from .const import (
     CONF_DISARM_SCENARIO,
     CONF_ENABLE_SIA,
     CONF_REQUEST_POLL_INTERVAL,
+    CONF_REQUEST_POLL_SCHEDULE,
     CONF_REQUIRE_CODE_TO_DISARM,
     CONF_SCAN_INTERVAL,
     CONF_SIA_ACCOUNT,
@@ -49,6 +50,7 @@ from .const import (
     SERVICE_BYPASS_ZONE,
 )
 from .coordinator import InimConfigEntry, InimDataUpdateCoordinator, InimRuntimeData
+from .schedule import parse_schedule
 from .sia_server import async_start_sia_server
 
 _LOGGER = logging.getLogger(__name__)
@@ -113,6 +115,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: InimConfigEntry) -> bool
     request_poll_interval_seconds = entry.options.get(
         CONF_REQUEST_POLL_INTERVAL, DEFAULT_REQUEST_POLL_INTERVAL_SECONDS
     )
+    request_poll_schedule = parse_schedule(entry.options.get(CONF_REQUEST_POLL_SCHEDULE, []))
+    if request_poll_schedule:
+        # RequestPoll is sent during a state read, so reads must be at least as
+        # frequent as the shortest interval in the schedule
+        shortest = min(period.interval for period in request_poll_schedule)
+        scan_interval_seconds = min(scan_interval_seconds, int(shortest.total_seconds()))
 
     coordinator = InimDataUpdateCoordinator(
         hass,
@@ -120,6 +128,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: InimConfigEntry) -> bool
         api,
         timedelta(seconds=scan_interval_seconds),
         request_poll_interval=timedelta(seconds=request_poll_interval_seconds),
+        request_poll_schedule=request_poll_schedule,
     )
     await coordinator.async_config_entry_first_refresh()
 

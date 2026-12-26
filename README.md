@@ -43,7 +43,7 @@ The integration supports three communication channels for maximum reliability an
 |---------|---------|-----------|----------|
 | **WebSocket** (cloud push) | 1-3s | Panel → Cloud → HA | Alarm events, arming/disarming |
 | **State read** (`GetDevicesExtended`) | polling interval (30s) | HA → Cloud | Reads the state INIM Cloud holds |
-| **Panel refresh** (`RequestPoll`) | panel refresh interval (450s) | HA → Cloud → Panel | Makes the panel report fresh state, e.g. keypad changes |
+| **Panel refresh** (`RequestPoll`) | panel refresh interval (450s) or [schedule](#refresh-schedule) | HA → Cloud → Panel | Makes the panel report fresh state, e.g. keypad changes |
 | **SIA-IP** (local push) | < 1s | Panel → HA (direct LAN) | Zone open/close, tamper, burglar alarm |
 
 - **WebSocket** is always active and provides near-instant notifications for alarm-critical events (sirens, arming state changes) via INIM Cloud.
@@ -128,6 +128,19 @@ Go to **Settings** → **Devices & Services** → **INIM Alarm** → **Configure
 | **Per-area scenario mappings** | Optional scenario mappings for individual area controls | Empty |
 
 > **INIM Cloud rate limit:** INIM Cloud allows roughly 250 panel refresh requests per day. The default panel refresh interval (450s = 192/day) leaves headroom under it; lower values may hit the limit. When INIM Cloud rate-limits the panel, the integration pauses refresh requests, logs a warning and raises a repair issue. The pause starts at 30 minutes and doubles after each further rejection, up to 4 hours; the repair issue stays until a refresh request succeeds again, also when the integration is reloaded.
+
+#### Refresh schedule
+
+**Configure** → **Refresh frequency by time of day** sets how often the panel is refreshed at each time of day, like a thermostat program: every row says from what time and how often, and applies until the next row, also past midnight. Times are local.
+
+| From | Refresh every | Applies | Refreshes per day |
+|------|---------------|---------|-------------------|
+| 07:00 | 15 min | 07:00 – 23:00 | 64 |
+| 23:00 | 3 min | 23:00 – 07:00 | 160 |
+
+Before saving you see the resulting day and its total. A schedule above 250 refreshes per day is rejected, because INIM Cloud would stop answering until its daily quota resets (midnight UTC).
+
+While a schedule is set, it replaces **Panel refresh interval**; remove all rows to go back to it. The interval in force is in the `panel_refresh_interval_seconds` attribute of the main alarm panel.
 
 #### Scenario mappings
 
@@ -375,7 +388,7 @@ automation:
 
 ### Entities not updating
 - Check polling interval and panel refresh interval in options
-- If a "rate-limiting" repair issue appears, increase the **Panel refresh interval**
+- If a "rate-limiting" repair issue appears, increase the **Panel refresh interval**, or the intervals in the refresh schedule if you use one
 - WebSocket updates should appear in debug logs
 - If using SIA-IP, verify the panel can reach HA on the configured port
 - Enable debug logging (see below)
@@ -403,6 +416,7 @@ This fork tracks upstream [pla10/homeassistant_inim_alarm](https://github.com/pl
 
 - **Configurable brand** — the login (`RegisterClient`) and the WebSocket handshake hardcode brand `0` (Inim Home) upstream, which rejects reseller accounts with *"Invalid username or password"*. The **Brand** field (default `1`) makes the integration work with **Sicurit Cloud Combimax Evolution** and other INIM Cloud resellers.
 - **Panel refresh that reaches the panel** — `RequestPoll` uses `Type 1`, the poll the mobile app sends on refresh. Upstream's `Type 5` is accepted by INIM Cloud but does not make the panel report: verified live, a keypad change stayed invisible with `Type 5` and appeared within seconds with `Type 1`.
+- **Refresh schedule** — how often the panel is refreshed can change with the time of day, with the daily total checked against the INIM Cloud quota before saving. See [Refresh schedule](#refresh-schedule).
 - **Pulse outputs as buttons** — outputs with a monostable time (`Monost` ≠ 0), such as a light on a step relay, are buttons (one press = one pulse) instead of on/off switches, whose state would be meaningless for them.
 - **Request timeout** — every INIM Cloud request gives up after 30 s, so a stalled connection can no longer freeze state updates.
 - **Marketplace ready** — `hacs.json`, brand icon, manifest and validation workflows follow the Home Assistant Marketplace (2026.11) requirements; tests run in CI.
@@ -411,6 +425,7 @@ This fork tracks upstream [pla10/homeassistant_inim_alarm](https://github.com/pl
 
 | Version | Change |
 |---------|--------|
+| `2.7.0` | Panel refresh schedule by time of day |
 | `2.6.0` | Synced with upstream (rate-limit backoff, alarm code check, output switches, SIA-IP zone updates); `entry.runtime_data`; services find the panel by `device_id` and report errors; request timeout; Marketplace packaging; test suite |
 | `2.5.0` | `RequestPoll` throttled after INIM Cloud `429` rate limits (now superseded by upstream's configurable throttle with backoff) |
 | `2.4.3` | `RequestPoll` `Type 1` |
@@ -422,6 +437,8 @@ This fork tracks upstream [pla10/homeassistant_inim_alarm](https://github.com/pl
 ```bash
 uv venv --python 3.14
 uv pip install pytest-homeassistant-custom-component ruff
+# Use the dependency versions this Home Assistant release is built for
+uv pip install -c .venv/lib/python3.14/site-packages/homeassistant/package_constraints.txt pytest-homeassistant-custom-component
 .venv/bin/ruff check custom_components tests
 .venv/bin/python -m pytest
 ```

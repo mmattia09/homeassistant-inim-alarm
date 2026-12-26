@@ -318,6 +318,9 @@ class InimAlarmControlPanel(
             "network_status": device.get("network_status"),
             "faults": device.get("faults"),
             "polling_interval_seconds": polling_interval,
+            "panel_refresh_interval_seconds": int(
+                self.coordinator.request_poll_interval.total_seconds()
+            ),
             "controlled_areas": area_names,
             "area_ids": self._area_ids,
             ATTR_LAST_CHANGED_BY: last_changed_by,

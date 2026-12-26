@@ -37,7 +37,9 @@
   },
   "options": {
     "error": {
-      "mapping_required": "Seleziona almeno uno scenario oppure abilita Rimuovi mappatura."
+      "mapping_required": "Seleziona almeno uno scenario oppure abilita Rimuovi mappatura.",
+      "duplicate_start": "Due righe iniziano alla stessa ora. Tienine una sola.",
+      "over_daily_limit": "Questo programma fa {requests} aggiornamenti al giorno, ma INIM Cloud smette di rispondere dopo circa {limit}. Allunga qualche intervallo."
     },
     "step": {
       "init": {
@@ -45,6 +47,7 @@
         "description": "Scegli quali impostazioni configurare.",
         "menu_options": {
           "general": "Impostazioni generali",
+          "refresh_schedule": "Frequenza di aggiornamento per fascia oraria",
           "area_scenarios": "Mappatura scenari per area"
         }
       },
@@ -65,7 +68,7 @@
         },
         "data_description": {
           "scan_interval": "Frequenza di lettura dei dati da INIM Cloud (10-3600 secondi)",
-          "request_poll_interval": "Ogni quanto viene chiesto alla centrale di inviare a INIM Cloud lo stato aggiornato delle zone (60-3600 secondi). INIM Cloud limita queste richieste (circa 250 al giorno), quindi valori inferiori al predefinito di 450 secondi possono superare il limite.",
+          "request_poll_interval": "Ogni quanto viene chiesto alla centrale di inviare a INIM Cloud lo stato aggiornato delle zone (60-3600 secondi). INIM Cloud limita queste richieste (circa 250 al giorno), quindi valori inferiori al predefinito di 450 secondi possono superare il limite. Non viene usato se è impostato un programma per fascia oraria.",
           "enable_sia": "Abilita il listener TCP SIA-IP locale per aggiornamenti in tempo reale dal pannello",
           "sia_port": "Porta TCP per il listener SIA-IP (default: 6001)",
           "sia_account": "Filtra messaggi per ID account SIA. Lascia vuoto per accettare tutti.",
@@ -74,6 +77,21 @@
           "disarm_scenario": "Scenario del pannello da attivare per il disinserimento. Lascia vuoto per disinserire tutte le aree.",
           "away_only_areas": "Aree che devono offrire solo Inserimento Totale, senza Inserimento Parziale.",
           "require_code_to_disarm": "Se è configurato un codice utente, per disinserire da Home Assistant bisogna inserirlo. Disattiva solo se hai automazioni che disinseriscono senza codice. Senza codice utente il tastierino non viene mostrato e nessun codice viene verificato."
+        }
+      },
+      "refresh_schedule": {
+        "title": "Frequenza di aggiornamento per fascia oraria",
+        "description": "Aggiungi una riga per ogni cambio durante la giornata, come nel programma di un termostato: da che ora e ogni quanto aggiornare la centrale. Ogni riga vale fino alla successiva, anche oltre la mezzanotte.\n\nSenza righe la centrale viene aggiornata ogni {fixed_interval} minuti per tutto il giorno (impostazioni generali). INIM Cloud accetta circa {limit} aggiornamenti al giorno: vedrai il totale prima di salvare.",
+        "data": {
+          "request_poll_schedule": "Programma"
+        }
+      },
+      "refresh_schedule_summary": {
+        "title": "Controlla il programma",
+        "description": "| Orario | Aggiorna ogni | Aggiornamenti al giorno |\n|---|---|---|\n{rows}\n\n**Totale: {requests} su circa {limit} al giorno.** Anche gli aggiornamenti fatti dall'app potrebbero essere conteggiati.",
+        "menu_options": {
+          "refresh_schedule_save": "Salva",
+          "refresh_schedule": "Modifica"
         }
       },
       "area_scenarios": {
@@ -104,7 +122,7 @@
   "issues": {
     "request_poll_rate_limited": {
       "title": "INIM Cloud sta limitando le richieste per {device_name}",
-      "description": "INIM Cloud sta rifiutando le richieste di aggiornamento per {device_name} (limite di richieste). Lo stato delle zone potrebbe non essere aggiornato finché il servizio non si ripristina; l'integrazione sospende le richieste di aggiornamento e riprova automaticamente.\n\nINIM Cloud consente circa 250 richieste di aggiornamento al giorno. L'intervallo di aggiornamento della centrale è attualmente di {request_poll_interval} secondi: se il problema si ripete, aumenta l'\"Intervallo di aggiornamento centrale\" nelle opzioni dell'integrazione."
+      "description": "INIM Cloud sta rifiutando le richieste di aggiornamento per {device_name} (limite di richieste). Lo stato delle zone potrebbe non essere aggiornato finché il servizio non si ripristina; l'integrazione sospende le richieste di aggiornamento e riprova automaticamente.\n\nINIM Cloud consente circa 250 richieste di aggiornamento al giorno. L'intervallo di aggiornamento della centrale è attualmente di {request_poll_interval} secondi: se il problema si ripete, aumenta l'\"Intervallo di aggiornamento centrale\" nelle opzioni dell'integrazione. Se usi un programma per fascia oraria, allunga invece i suoi intervalli."
     }
   },
   "services": {
@@ -148,6 +166,20 @@
   "exceptions": {
     "invalid_code": {
       "message": "Codice allarme non valido o mancante."
+    }
+  },
+  "selector": {
+    "refresh_schedule": {
+      "fields": {
+        "start": {
+          "name": "Dalle",
+          "description": "Ora locale da cui vale questa frequenza"
+        },
+        "interval": {
+          "name": "Aggiorna ogni",
+          "description": "Minuti tra un aggiornamento e l'altro (1-60)"
+        }
+      }
     }
   }
 }
